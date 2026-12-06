@@ -9,7 +9,9 @@ import json
 import logging
 import os
 import shutil
+import signal
 import tempfile
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -173,16 +175,23 @@ async def _run_playwright_tests(
                 cwd=str(tmpdir),
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
+                start_new_session=True,
             )
 
+            # Keep draining the pipes while terminating the wrapper and its children.
+            communication = asyncio.create_task(process.communicate())
             try:
                 stdout, stderr = await asyncio.wait_for(
-                    process.communicate(),
+                    asyncio.shield(communication),
                     timeout=timeout,
                 )
             except asyncio.TimeoutError:
-                process.kill()
-                await process.wait()
+                with suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGKILL)
+                try:
+                    await asyncio.wait_for(communication, timeout=10)
+                except asyncio.TimeoutError:
+                    logger.warning("Playwright output pipes did not close after termination")
                 logger.warning("Playwright test timeout after %ds", timeout)
                 return {"total": 0, "passed": 0, "failed": 0, "skipped": 0,
                         "details": [], "error": "timeout"}
