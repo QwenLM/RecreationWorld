@@ -8,9 +8,7 @@ class CORSHandler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=sys.argv[2], **kwargs)
 
-    # Genuine static-asset extensions: a MISSING file with one of these 404s;
-    # everything else (incl. .html page routes, dotted version dirs like /v1.2/)
-    # is treated as a client-side route and falls back to index.html.
+    # Missing static assets return 404 instead of the SPA entry point.
     _STATIC_EXT = {
         ".js",
         ".mjs",
@@ -52,12 +50,13 @@ class CORSHandler(http.server.SimpleHTTPRequestHandler):
         # requested path has no real file on disk, serve the root index.html for
         # ROUTE-like paths so client-side path routing (BrowserRouter) resolves
         # deep links — including .html page routes (e.g. /docs/x.html) and dotted
-        # version dirs (e.g. /v1.2/). Only genuine static-asset extensions 404.
+        # version dirs (e.g. /v1.2/).
         fs_path = self.translate_path(self.path)
         if not os.path.exists(fs_path):
             route = self.path.split("?", 1)[0].split("#", 1)[0]
             _, ext = posixpath.splitext(route.rstrip("/"))
-            if ext.lower() not in self._STATIC_EXT:
+            # A frozen iframe pointing to /.../about:blank would load the homepage recursively.
+            if ext.lower() not in self._STATIC_EXT and os.path.basename(fs_path) != "about:blank":
                 self.path = "/index.html"
         return super().send_head()
 
